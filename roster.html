@@ -9,6 +9,13 @@
 <meta name="theme-color" content="#050a14">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap">
 <link rel="stylesheet" href="assets/style.css">
+<style>
+.lv { margin-top: 6px; display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); cursor: pointer; user-select: none; background: none; border: 0; padding: 2px 0; font-family: inherit; }
+.lv .sw { width: 34px; height: 18px; border-radius: 99px; background: #52618a; position: relative; transition: background .15s; flex: none; }
+.lv .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.lv.on .sw { background: var(--ok); } .lv.on .sw::after { transform: translateX(16px); }
+.lv.on { color: var(--text); }
+</style>
 </head>
 <body>
 <header id="nav"></header>
@@ -44,11 +51,17 @@ function chips() {
   if (view === 'ext') { el.innerHTML = ''; document.getElementById('add').textContent = '＋ Nouvel externe'; return; }
   document.getElementById('add').textContent = '＋ Nouveau membre';
   const all = pub ? pub.members : [], m = all.filter(x => x.type !== 'reroll'), n = r => m.filter(x => x.role === r).length;
-  const f = [['all', 'Tous ' + m.length], ['tank', '🛡️ ' + n('tank')], ['soigneur', '💚 ' + n('soigneur')], ['dps', '⚔️ ' + n('dps')], ['sub', '🔄 Remplaçants / essai'], ['reroll', '🔁 Rerolls ' + (all.length - m.length)]];
+  const f = [['all', 'Tous ' + m.length], ['tank', '🛡️ ' + n('tank')], ['soigneur', '💚 ' + n('soigneur')], ['dps', '⚔️ ' + n('dps')], ['sub', '🔄 Remplaçants / essai'], ['lvl', '🌱 Leveling ' + m.filter(lvlOf).length], ['reroll', '🔁 Rerolls ' + (all.length - m.length)]];
   el.innerHTML = f.map(c => '<button class="chip' + (role === c[0] ? ' on' : '') + '" data-r="' + c[0] + '">' + c[1] + '</button>').join('');
   el.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { role = b.dataset.r; chips(); paint(); });
 }
 
+const lvlOf = m => !!(pub && pub.leveling && pub.leveling[G.norm(m.key)]);   // true = leveling en cours (sinon niveau 60)
+function lvHtml(m) {
+  if (!G.isOfficer() || m.type === 'reroll') return '';
+  const on = !lvlOf(m);
+  return '<button class="lv' + (on ? ' on' : '') + '" data-lv="' + E(m.key) + '" title="Niveau 60 : activé. Désactivé : leveling en cours (section séparée sur le roster Discord)"><span class="sw"></span>' + (on ? 'Niveau 60' : '🌱 Leveling en cours') + '</button>';
+}
 const benchOf = m => { const v = pub && pub.bench ? pub.bench[G.norm(m.pseudo)] : undefined; return v === undefined ? null : v; };
 const starsOf = m => (pub && pub.stars && pub.stars[G.norm(m.pseudo)]) || 0;
 function starsHtml(m) {
@@ -64,11 +77,12 @@ function card(m) {
   const meta = [m.pseudo && m.pseudo !== m.key ? '💬 ' + E(m.pseudo) : '', os ? E(os) : ''].filter(Boolean).join(' · ');
   const chips = (st !== 'titulaire' ? '<span class="tag">' + (st === 'essai' ? '🆕 Essai' : '🔄 Remplaçant') + '</span>' : '') +
     (m.type === 'reroll' ? '<span class="tag link">🔁 reroll de <b>' + E(m.main) + '</b></span>' : '') +
+    (lvlOf(m) && m.type !== 'reroll' ? '<span class="tag">🌱 Leveling</span>' : '') +
     (kids.length ? '<span class="tag link soft">🔁 ' + (kids.length > 1 ? 'Rerolls' : 'Reroll') + ' : ' + E(kids.map(k => k.key).join(', ')) + '</span>' : '');
   return '<div class="mcard" style="--c:' + c + '"><div class="mc-head"><b class="mc-name">' + E(m.key) + '</b>' +
     (G.isOfficer() ? '<button class="btn small" data-edit="' + E(m.key) + '" aria-label="Modifier">✎</button>' : '') + '</div>' +
     '<div class="mc-spec" style="color:' + c + '">' + E([m.classe, m.spe].filter(Boolean).join(' · ')) + (m.ilvl ? ' · ILVL ' + E(m.ilvl) : '') + (benchOf(m) !== null ? ' · 🪑 ' + benchOf(m) : '') + ' ' + (G.ROLE[m.role] ? G.ROLE[m.role].emoji : '') + '</div>' +
-    (meta ? '<div class="mc-meta">' + meta + '</div>' : '') + starsHtml(m) +
+    (meta ? '<div class="mc-meta">' + meta + '</div>' : '') + starsHtml(m) + (starsHtml(m) ? '<br>' : '') + lvHtml(m) +
     (chips ? '<div class="mc-chips">' + chips + '</div>' : '') + '</div>';
 }
 
@@ -77,24 +91,44 @@ function paint() {
   if (view === 'ext') return paintExt(list);
   if (!pub) return;
   const nq = G.norm(q), all = pub.members, m = all.filter(x => x.type !== 'reroll'), rrs = all.filter(x => x.type === 'reroll');
-  const t = m.filter(x => G.statutNorm(x) === 'titulaire');
-  document.getElementById('sub').textContent = m.length + ' membre' + (m.length > 1 ? 's' : '') + (rrs.length ? ' + ' + rrs.length + ' reroll' + (rrs.length > 1 ? 's' : '') : '') + ' · titulaires : 🛡️ ' + t.filter(x => x.role === 'tank').length + ' · 💚 ' + t.filter(x => x.role === 'soigneur').length + ' · ⚔️ ' + t.filter(x => x.role === 'dps').length;
+  const lv = m.filter(lvlOf), m60 = m.filter(x => !lvlOf(x));
+  const t = m60.filter(x => G.statutNorm(x) === 'titulaire');
+  document.getElementById('sub').textContent = m60.length + ' membre' + (m60.length > 1 ? 's' : '') + (lv.length ? ' + ' + lv.length + ' en leveling' : '') + (rrs.length ? ' + ' + rrs.length + ' reroll' + (rrs.length > 1 ? 's' : '') : '') + ' · titulaires : 🛡️ ' + t.filter(x => x.role === 'tank').length + ' · 💚 ' + t.filter(x => x.role === 'soigneur').length + ' · ⚔️ ' + t.filter(x => x.role === 'dps').length;
   const ok = x => !nq || G.norm(x.key + ' ' + x.pseudo + ' ' + x.classe + ' ' + x.spe + ' ' + x.spe2 + ' ' + (x.main || '')).indexOf(nq) !== -1;
   const byName = (a, b) => a.key.localeCompare(b.key);
   const secs = [];
   ['tank', 'soigneur', 'dps'].forEach(r => {
-    if (role === 'reroll' || (role !== 'all' && role !== r)) return;
+    if (role === 'reroll' || role === 'lvl' || (role !== 'all' && role !== r)) return;
     secs.push([G.ROLE[r].emoji + ' ' + G.ROLE[r].name, t.filter(x => x.role === r && ok(x)).sort(byName)]);
   });
   if (role === 'all') secs.push(['❓ Rôle à préciser', t.filter(x => !G.ROLE[x.role] && ok(x)).sort(byName)]);
   if (role === 'all' || role === 'sub') {
-    secs.push(['🔄 Remplaçants', m.filter(x => G.statutNorm(x) === 'remplacant' && ok(x)).sort(byName)]);
-    secs.push(['🆕 Essai', m.filter(x => G.statutNorm(x) === 'essai' && ok(x)).sort(byName)]);
+    secs.push(['🔄 Remplaçants', m60.filter(x => G.statutNorm(x) === 'remplacant' && ok(x)).sort(byName)]);
+    secs.push(['🆕 Essai', m60.filter(x => G.statutNorm(x) === 'essai' && ok(x)).sort(byName)]);
+  }
+  if (role === 'all' || role === 'lvl') {
+    const ri = x => { const i = ['tank', 'soigneur', 'dps'].indexOf(x.role); return i < 0 ? 99 : i; };
+    secs.push(['🌱 Leveling en cours', lv.filter(ok).sort((a, b) => ri(a) - ri(b) || (a.classe || '').localeCompare(b.classe || '', 'fr') || byName(a, b))]);
   }
   if (role === 'all' || role === 'reroll') secs.push(['🔁 Rerolls (visibles seulement ici)', rrs.filter(ok).sort((a, b) => (a.main || '').localeCompare(b.main || '') || byName(a, b))]);
   list.innerHTML = secs.filter(s => s[1].length).map(s => '<div class="sec"><span>' + E(s[0]) + '</span><span class="muted">' + s[1].length + '</span></div><div class="grid">' + s[1].map(card).join('') + '</div>').join('') ||
     '<div class="empty">' + (all.length ? 'Aucun résultat.' : 'Le roster est vide. Ajoute le premier membre avec « ＋ Nouveau membre ».') + '</div>';
   list.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => memberForm(b.dataset.edit));
+  list.querySelectorAll('[data-lv]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.lv, nk = G.norm(k), wasLv = !!(pub.leveling || {})[nk], on60 = wasLv;   // clic : 60 <-> leveling
+    pub.leveling = pub.leveling || {}; if (on60) delete pub.leveling[nk]; else pub.leveling[nk] = true;
+    chips(); paint();
+    try {
+      const r = await G.post('levelingSet', { perso: k, on60 });
+      pub.leveling = r.leveling || pub.leveling; try { localStorage.removeItem('g:pub'); } catch (e) {}
+      chips(); paint();
+      G.toast(k + (on60 ? ' : niveau 60' : ' : leveling en cours'));
+      if (/^erreur/.test(r.discord)) G.toast('Roster Discord : ' + r.discord, true);
+    } catch (e) {
+      if (on60) pub.leveling[nk] = true; else delete pub.leveling[nk];
+      chips(); paint(); G.toast(G.errMsg(e), true);
+    }
+  });
   list.querySelectorAll('[data-star]').forEach(b => b.onclick = async () => {
     const p = b.dataset.p, i = Number(b.dataset.star), cur = (pub.stars || {})[G.norm(p)] || 0, v = cur === i ? 0 : i;
     pub.stars = pub.stars || {}; if (v) pub.stars[G.norm(p)] = v; else delete pub.stars[G.norm(p)]; paint();
