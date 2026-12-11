@@ -12,7 +12,7 @@
 </head>
 <body>
 <header id="nav"></header>
-<style>.gcross{color:#46c768;font-weight:900}.when{font-size:17px;line-height:1.35}.when .gold{font-weight:700;margin-left:6px;white-space:nowrap}</style>
+<style>.gseg{display:flex;gap:4px}.gseg .gs{min-width:38px;height:36px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:inherit;font-weight:700;cursor:pointer;font-size:15px}.gseg .gs.on{border-color:var(--gold);color:var(--gold);background:rgba(120,175,255,.16)}.gseg .gs.res.on{border-color:#8a93a6;color:#cdd3df;background:rgba(138,147,166,.18)}.gcross{color:#46c768;font-weight:900}.when{font-size:17px;line-height:1.35}.when .gold{font-weight:700;margin-left:6px;white-space:nowrap}</style>
 <main class="wrap" id="app"></main>
 <script src="config.js"></script>
 <script src="assets/app.js"></script>
@@ -179,10 +179,10 @@ const ICON = { tank: '🛡️', soigneur: CROSS, cac: '⚔️', dist: '🏹' };
 const SLOTS = [['tank', ICON.tank, 'Tanks'], ['soigneur', ICON.soigneur, 'Soigneurs'], ['cac', ICON.cac, 'DPS mêlée'], ['dist', ICON.dist, 'DPS distance']];
 const RICON = { tank: ICON.tank, soigneur: ICON.soigneur, dps: ICON.cac };
 const chip = m => '<span class="pill" style="border-color:' + G.classColor(m.classe) + (m.stale ? ';opacity:.6" title="ILVL non mis à jour depuis plus de 2 semaines' : '') + '">' + E(m.perso) + ' <span class="muted">' + (ICON[m.slot] || '') + ' ' + E(m.spe || m.classe) +
-  (m.spe2 && !m.alt ? ' / ' + (ICON[m.slot2] || '') + ' ' + E(m.spe2) : '') + (m.alt ? ' (2e spé)' : '') + (m.ilvl ? ' · ' + E(m.ilvl) : '') + ' · 🪑' + (m.bench || 0) + (m.stars ? ' · <span style="color:#f5c542">' + '★'.repeat(m.stars) + '</span>' : '') + '</span>' + (m.reroll ? '<span class="tag link soft" title="Reroll de ' + E(m.main) + '">🔁 de ' + E(m.main) + '</span>' : '') + '</span>';
+  (m.ilvl ? ' · ' + E(m.ilvl) : '') + ' · 🪑' + (m.bench || 0) + (m.stars ? ' · <span style="color:#f5c542">' + '★'.repeat(m.stars) + '</span>' : '') + '</span>' + (m.reroll ? '<span class="tag link soft" title="Reroll de ' + E(m.main) + '">🔁 de ' + E(m.main) + '</span>' : '') + '</span>';
 
 function openCompose(id) {
-  CUR = id; sig = '';
+  CUR = id; sig = ''; OPT.n = 0;
   document.getElementById('main').hidden = true;
   const c = document.getElementById('compose'); c.hidden = false;
   c.innerHTML = '<div class="muted">Chargement…</div>';
@@ -198,6 +198,7 @@ function closeCompose() {
 
 async function refreshView(force) {
   if (!CUR) return;
+  if (!force && (pend > 0 || Date.now() - lastMove < 3000)) return;
   try { applyView(await G.post('planView', { id: CUR }), force); }
   catch (e) { if (force) document.getElementById('compose').innerHTML = '<div class="banner">' + E(G.errMsg(e)) + '</div>'; }
 }
@@ -210,21 +211,21 @@ function applyView(v, force) {
   sig = s; paintCompose();
 }
 
-function targetOptions(cur) {
-  let o = '<option value="0"' + (cur === 0 ? ' selected' : '') + '>Réserve</option>';
-  for (let i = 1; i <= Math.max(V.maxGroup, 1); i++) o += '<option value="' + i + '"' + (cur === i ? ' selected' : '') + '>Roster ' + i + '</option>';
-  return o;
+function groupCount() { return Math.max(OPT.n || 0, V.groups.reduce((m, g) => Math.max(m, g.n), 0), 1); }
+function segHtml(perso, cur) {
+  let s = '<div class="gseg" data-mvp="' + E(perso) + '">';
+  for (let i = 1; i <= groupCount(); i++) s += '<button class="gs' + (cur === i ? ' on' : '') + '" data-g="' + i + '" aria-label="Groupe ' + i + '">' + i + '</button>';
+  return s + '<button class="gs res' + (cur === 0 ? ' on' : '') + '" data-g="0" title="Réserve" aria-label="Réserve">🪑</button></div>';
 }
 
 function memberRow(m, cur) {
-  const alt = m.spe2 ? '<button class="btn small" data-alt="' + E(m.perso) + '" data-to="' + (m.alt ? '0' : '1') + '" title="Change le rôle joué ce soir">↔ ' + (m.alt ? (ICON[m.slotMain] || '') + ' ' + E(m.speMain) : (ICON[m.slot2] || '') + ' ' + E(m.spe2)) + '</button>' : '';
-  return '<div class="rrow"><span class="grow">' + chip(m) + '</span>' + alt + '<select data-mv="' + E(m.perso) + '" aria-label="Déplacer ' + E(m.perso) + '">' + targetOptions(cur) + '</select></div>';
+  return '<div class="rrow"><span class="grow">' + chip(m) + '</span>' + segHtml(m.perso, cur) + '</div>';
 }
 
 function paintCompose() {
   const p = V.plan, t = V.typology, r = V.registered;
   const cols = SLOTS.map(([k, ic, name]) => '<div class="gl"><span class="gl-h">' + ic + ' ' + name + ' <span class="muted">(' + r[k].length + ')</span></span><div class="pills">' +
-    (r[k].length ? r[k].map(m => m.spe2 ? chip(m) + '<button class="btn small" data-alt="' + E(m.perso) + '" data-to="' + (m.alt ? '0' : '1') + '" title="Jouer ce soir avec l\'autre spé">↔</button>' : chip(m)).join('') : '<span class="muted small">—</span>') + '</div></div>').join('');
+    (r[k].length ? r[k].map(chip).join('') : '<span class="muted small">—</span>') + '</div></div>').join('');
   const groups = V.groups.map(g =>
     '<div class="card"><div class="row"><b class="grow">Roster ' + g.n + '</b>' + (V.waves ? '<span class="tag">🌊 Vague ' + g.wave + '</span>' : '') +
     (g.complete ? '<span class="tag">✅ complet</span>' : '<span class="tag" style="color:#ffb4a8">⚠️ ' + E(g.missing.join(' · ')) + '</span>') + '</div>' +
@@ -235,18 +236,18 @@ function paintCompose() {
   const aside = '<div class="card"><b>🪑 Réserve</b> <span class="muted small">(' + V.aside.length + ')</span>' +
     (V.aside.length ? V.aside.map(m => memberRow(m, 0)).join('') : '<p class="muted small" style="margin:4px 0 0">Personne.</p>') + '</div>';
   const full = V.groups.filter(g => g.complete).length;
+  const nPresent = SLOTS.reduce((n, x) => n + r[x[0]].length, 0);
+  if (!OPT.n) OPT.n = Math.max(V.groups.length, V.possible, 1);
   document.getElementById('compose').innerHTML =
     '<div class="pagehead"><div><h1>🧩 ' + E(p.title) + '</h1><p class="when" style="margin-top:6px"><span class="gold">' + E(G.fmtDay(p.date)) + ' - ' + E(p.time) + '</span></p><p class="muted small">raid de ' + p.format +
     ' — un roster complet = ' + t.tanks + ' tanks, ' + t.heals + ' soigneurs, ' + t.dps + ' DPS</p></div><button class="btn small" id="cp-back">← Retour</button></div>' +
     '<div class="banner" style="margin-bottom:12px">🎯 <b>Avant de valider les rosters :</b> crée un raid de soft-res par roster sur <a href="https://softres.it/" target="_blank" rel="noopener"><b>softres.it</b></a>, puis colle le lien de chaque raid dans la carte du roster correspondant (champ « Lien softres.it »). Il sera ajouté au message Discord.</div>' +
     '<div class="card"><div class="row"><b class="grow">👥 Inscrits « présent » en direct <span class="muted">(' + SLOTS.reduce((n, x) => n + r[x[0]].length, 0) + ')</span></b><span class="muted small">mis à jour toutes les 10 s</span></div>' + cols +
     '<div class="muted small" style="margin-top:10px">❔ Peut-être : ' + (r.maybe.length ? E(r.maybe.map(m => m.perso).join(', ')) : '—') + ' · ❌ Absents : ' + (r.absent.length ? E(r.absent.map(m => m.perso).join(', ')) : '—') + '</div></div>' +
-    '<div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap"><span class="grow muted small">' +
-    (V.possible ? 'Avec les inscrits actuels, on peut faire <b>' + V.possible + '</b> roster' + (V.possible > 1 ? 's' : '') + ' complet' + (V.possible > 1 ? 's' : '') + '.' : 'Pas assez d\'inscrits pour un roster complet.') +
-    '</span><button class="btn on" id="cp-gen">⚙️ ' + (V.groups.length ? 'Régénérer' : 'Générer') + ' les rosters</button></div>' +
-    '<div class="row" style="flex-wrap:wrap;margin-top:8px;align-items:center"><label class="small"><input type="checkbox" id="cp-rr"' + (OPT.rerolls ? ' checked' : '') + ' style="width:auto"> Utiliser les rerolls pour compléter</label>' +
-    '<label class="small muted">ILVL mini du reroll <input type="number" id="cp-min" min="0" style="width:70px" value="' + E(OPT.min) + '" placeholder="aucun"></label></div>' +
-    (V.flexHint ? '<div class="banner" style="margin-top:10px">' + E(V.flexHint) + '</div>' : '') +
+    '<div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;align-items:center"><label class="small">Nombre de groupes <input type="number" id="cp-n" min="1" max="12" value="' + groupCount() + '" style="width:72px"></label>' +
+    '<span class="grow muted small">de ' + p.format + ' joueurs · ' + t.tanks + ' tank, ' + t.heals + ' soigneurs, ' + t.dps + ' DPS · ' + nPresent + ' inscrit' + (nPresent > 1 ? 's' : '') + ' présent' + (nPresent > 1 ? 's' : '') + '</span>' +
+    '<button class="btn on" id="cp-gen">⚙️ ' + (V.groups.length ? 'Régénérer' : 'Générer') + ' les groupes</button></div>' +
+    '<p class="muted small" style="margin:8px 0 0">Les groupes sont équilibrés. S\'il manque du monde, un groupe peut avoir 9 joueurs : complète avec des PU. Les boutons <b>1 · 2 · 3 · 🪑</b> à côté d\'un joueur le changent de groupe (🪑 = réserve).</p>' +
     (EXPLAIN.length ? '<div class="banner" style="margin-top:10px">' + EXPLAIN.map(E).join('<br>') + '</div>' : '') +
     (V.groups.length ? '<p class="muted small" style="margin:8px 0 0">Régénérer remplace tes modifications.</p>' : '') + '</div>' +
     groups + (V.groups.length || V.aside.length ? aside : '') +
@@ -259,8 +260,8 @@ function paintCompose() {
   document.getElementById('cp-gen').onclick = generate;
   const pub = document.getElementById('cp-pub'); if (pub) pub.onclick = publish;
   document.querySelectorAll('#compose [data-srsave]').forEach(b => b.onclick = () => saveSr(b.dataset.srsave));
-  document.querySelectorAll('#compose [data-alt]').forEach(b => b.onclick = () => setAlt(b.dataset.alt, b.dataset.to === '1'));
-  document.querySelectorAll('#compose [data-mv]').forEach(sel => sel.onchange = () => move(sel.dataset.mv, sel.value));
+  document.querySelectorAll('#compose [data-mvp] [data-g]').forEach(b => b.onclick = () => move(b.parentNode.dataset.mvp, Number(b.dataset.g)));
+  const nin = document.getElementById('cp-n'); if (nin) nin.oninput = () => { OPT.n = Math.max(1, Math.min(12, Number(nin.value) || 1)); };
 }
 
 async function saveSr(n) {
@@ -268,19 +269,46 @@ async function saveSr(n) {
   try { applyView(await G.post('planSetSr', { id: CUR, group: Number(n), url }), true); G.toast(url.trim() ? 'Lien enregistré' : 'Lien retiré'); } catch (e) { G.toast(G.errMsg(e), true); }
 }
 
-let EXPLAIN = []; const OPT = { rerolls: true, min: '' };
+let EXPLAIN = []; const OPT = { n: 0 };
 async function generate() {
   if (V.groups.length && !confirm('Régénérer remplace les modifications faites à la main. Continuer ?')) return;
-  OPT.rerolls = document.getElementById('cp-rr').checked; OPT.min = document.getElementById('cp-min').value;
-  try { const v = await G.post('planGenerate', { id: CUR, rerolls: OPT.rerolls, minIlvl: OPT.min }); EXPLAIN = v.explain || []; applyView(v, true); G.toast('Rosters générés'); } catch (e) { G.toast(G.errMsg(e), true); }
+  OPT.n = Math.max(1, Math.min(12, Number(document.getElementById('cp-n').value) || 1));
+  const b = document.getElementById('cp-gen'); b.disabled = true;
+  try { const v = await G.post('planGenerate', { id: CUR, groups: OPT.n }); EXPLAIN = v.explain || []; applyView(v, true); G.toast('Groupes générés'); } catch (e) { G.toast(G.errMsg(e), true); b.disabled = false; }
 }
 
-async function setAlt(perso, alt) {
-  try { applyView(await G.post('planSetAlt', { id: CUR, perso, alt }), true); } catch (e) { G.toast(G.errMsg(e), true); }
+/* changement de groupe : affichage immédiat, envoi en arrière-plan */
+let pend = 0, lastMove = 0, moveQ = Promise.resolve();
+function gstat(members) {
+  const n = s => members.filter(m => m.slot === s).length, t = V.typology, f = V.plan.format, miss = [];
+  if (members.length !== f) miss.push(members.length < f ? (f - members.length) + ' joueur(s) manquant(s)' : (members.length - f) + ' joueur(s) en trop');
+  if (n('tank') < t.tanks) miss.push((t.tanks - n('tank')) + ' tank(s)');
+  if (n('soigneur') < t.heals) miss.push((t.heals - n('soigneur')) + ' soigneur(s)');
+  const known = members.filter(m => m.ilvl > 0);
+  return { tanks: n('tank'), heals: n('soigneur'), cac: n('cac'), dist: n('dist'), dps: n('cac') + n('dist'), complete: !miss.length, missing: miss, warnings: [], rerolls: 0,
+    avg: known.length ? Math.round(known.reduce((s, m) => s + m.ilvl, 0) / known.length * 10) / 10 : 0 };
 }
-
-async function move(perso, group) {
-  try { applyView(await G.post('planMove', { id: CUR, perso, group: Number(group) }), true); } catch (e) { G.toast(G.errMsg(e), true); refreshView(true); }
+function localMove(perso, g) {
+  let m = null;
+  V.groups.forEach(gr => { const i = gr.members.findIndex(x => x.perso === perso); if (i >= 0) { m = gr.members.splice(i, 1)[0]; } });
+  const k = V.aside.findIndex(x => x.perso === perso); if (k >= 0) m = V.aside.splice(k, 1)[0];
+  if (!m) return false;
+  if (g > 0) {
+    let gr = V.groups.find(x => x.n === g);
+    if (!gr) { gr = { n: g, sr: '', members: [] }; V.groups.push(gr); V.groups.sort((a, b) => a.n - b.n); }
+    gr.members.push(m);
+  } else V.aside.push(m);
+  V.groups = V.groups.filter(x => x.members.length);
+  V.groups.forEach(x => Object.assign(x, gstat(x.members)));
+  return true;
+}
+function move(perso, group) {
+  if (!V || !localMove(perso, group)) return;
+  sig = JSON.stringify(V); paintCompose();
+  pend++;
+  moveQ = moveQ.then(() => G.post('planMove', { id: CUR, perso, group, light: true }))
+    .catch(e => { G.toast(G.errMsg(e), true); refreshView(true); })
+    .finally(() => { pend--; lastMove = Date.now(); });
 }
 
 function publish() {
@@ -289,7 +317,7 @@ function publish() {
   const m = G.modal('<h2 style="margin-top:0">Poster sur Discord ?</h2>' + (full.length ? '<p>' + full.length + ' roster' + (full.length > 1 ? 's' : '') + ' complet' + (full.length > 1 ? 's' : '') + ' (' + full.map(g => g.n).join(', ') + ') ' +
     (full.length > 1 ? 'seront postés' : 'sera posté') + ', un message chacun.</p>' : '') +
     (bad.length ? '<p>⚠️ <b>Rosters incomplets</b> (non postés par défaut, leurs joueurs iront en réserve) :</p>' +
-      bad.map(g => '<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" class="pb-inc" value="' + g.n + '" style="width:auto;margin-top:3px"' + (g.members.length ? '' : ' disabled') + '><span>Poster quand même le <b>roster ' + g.n + '</b> (manque : ' + E(g.missing.join(' · ')) + '). <b>Je confirme le compléter avec des PU.</b></span></label>').join('') : '') +
+      bad.map(g => '<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" class="pb-inc" value="' + g.n + '" style="width:auto;margin-top:3px"' + (g.members.length ? ' checked' : ' disabled') + '><span>Poster quand même le <b>roster ' + g.n + '</b> (manque : ' + E(g.missing.join(' · ')) + '). <b>Je confirme le compléter avec des PU.</b></span></label>').join('') : '') +
     (full.some(g => !g.sr) ? '<p>🎯 <b>Pas de lien softres.it</b> pour le roster ' + full.filter(g => !g.sr).map(g => g.n).join(', ') + '. Tu peux poster quand même, mais les joueurs n\'auront pas le lien de réservation.</p>' : '') +
     '<p class="muted small">Un message « Réserve » est aussi posté s\'il reste des joueurs. Chaque joueur en réserve gagne +1 point de bench, et un événement est créé pour chaque roster complet.</p>' +
     '<div class="row"><button class="btn grow" id="pb-no">Annuler</button><button class="btn on grow" id="pb-ok">Poster</button></div>');

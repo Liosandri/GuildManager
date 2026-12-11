@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Corrections · Guilde</title>
+<link rel="icon" type="image/png" href="assets/favicon.png?v=2">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=2">
+<meta name="theme-color" content="#050a14">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+.cx{display:grid;grid-template-columns:1fr;gap:8px;align-items:center}
+@media(min-width:760px){.cx{grid-template-columns:minmax(150px,1.2fr) 1fr 1fr 1fr}}
+.cx .nm{min-width:0}.cx .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stp{display:flex;align-items:center;gap:4px}
+.stp .lab{font-size:11px;opacity:.7;min-width:44px}
+.stp button{min-width:34px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:inherit;font-weight:700;cursor:pointer}
+.stp .v{min-width:38px;text-align:center;font-weight:800;font-size:17px}
+.stp .v.chg{color:var(--gold)}
+.topbar{position:sticky;top:0;z-index:5;background:var(--bg,#050a14);padding:8px 0}
+.dirty{color:#ffd27a}
+</style>
+</head>
+<body>
+<header id="nav"></header>
+<main class="wrap" id="app"></main>
+<script src="config.js"></script>
+<script src="assets/app.js"></script>
+<script>
+/* ============ Corrections manuelles : points de SR, HR et bench ============
+   Chaque clic s'affiche tout de suite et part en arrière-plan. Discord n'est mis à jour qu'à la demande (bouton en haut). */
+const app = document.getElementById('app');
+const E = G.esc;
+G.nav('corrections.html');
+let pub = null, q = '', role = 'all', season = '', pendingDiscord = false, inflight = 0;
+const local = {};   // key -> {points,hr,hors} modifiés (saison courante)
+const benchLocal = {}; // pseudo -> points (saison la plus récente)
+const timers = {}, benchTimers = {}, benchDelta = {};
+
+app.innerHTML = '<div class="pagehead"><div><h1>🛠️ Corrections</h1><p class="muted small">À utiliser en cas de bug : points de SR, HR et bench de chaque joueur. Les changements sont enregistrés tout de suite ; clique ensuite sur « Mettre à jour Discord ».</p></div></div>' +
+  '<div class="topbar"><div class="seasonbar" id="seasons"></div>' +
+  '<div class="row" style="margin-top:8px;flex-wrap:wrap"><input id="q" class="grow" placeholder="Rechercher un joueur…" autocomplete="off" style="min-width:160px"><button class="btn on" id="dsc">📣 Mettre à jour Discord</button></div>' +
+  '<div class="chips" id="chips" style="margin:8px 0 2px"></div><div class="muted small" id="state"></div></div><div id="list"></div>';
+document.getElementById('q').oninput = ev => { q = ev.target.value; paint(); };
+document.getElementById('dsc').onclick = syncDiscord;
+
+function chips() {
+  const f = [['all', 'Tous'], ['tank', '🛡️'], ['soigneur', '💚'], ['dps', '⚔️']];
+  document.getElementById('chips').innerHTML = f.map(c => '<button class="chip' + (role === c[0] ? ' on' : '') + '" data-r="' + c[0] + '">' + c[1] + '</button>').join('');
+  document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { role = b.dataset.r; chips(); paint(); });
+}
+function seasonBar() {
+  const list = (pub && pub.seasons) || [];
+  document.getElementById('seasons').innerHTML = list.map(x => '<button class="chip' + (season === x.id ? ' on' : '') + '" data-s="' + E(x.id) + '">' + E(x.id) + '</button>').join('');
+  document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { season = b.dataset.s; seasonBar(); paint(); });
+}
+function state() {
+  const el = document.getElementById('state');
+  el.innerHTML = (inflight ? '<span class="dirty">Envoi en cours…</span> ' : '✓ Enregistré. ') + (pendingDiscord ? '<span class="dirty">Discord n\'est pas encore à jour.</span>' : '') +
+    ' <span class="muted">Le bench affiché est celui de la saison ' + E(pub ? pub.defaultSeason : '') + '.</span>';
+}
+const base = (m, sid) => (m.pts && m.pts[sid]) || { points: 0, hr: 0, hors: 0 };
+const cur = m => { const k = m.key + '|' + season; return local[k] || base(m, season); };
+const benchOf = m => benchLocal[m.pseudo] !== undefined ? benchLocal[m.pseudo] : ((pub.bench || {})[G.norm(m.pseudo)] || 0);
+
+function stepper(lab, val, data, steps, changed) {
+  return '<div class="stp"><span class="lab">' + lab + '</span>' + steps.filter(s => s < 0).map(s => '<button data-d="' + s + '" ' + data + '>' + s + '</button>').join('') +
+    '<span class="v' + (changed ? ' chg' : '') + '">' + val + '</span>' + steps.filter(s => s > 0).map(s => '<button data-d="' + s + '" ' + data + '>+' + s + '</button>').join('') + '</div>';
+}
+function paint() {
+  if (!pub) return;
+  const nq = G.norm(q), isCur = season === pub.defaultSeason;
+  const rows = pub.members.slice().sort((a, b) => a.key.localeCompare(b.key))
+    .filter(m => (role === 'all' || m.role === role) && (!nq || G.norm(m.key + ' ' + m.pseudo + ' ' + m.classe).indexOf(nq) !== -1));
+  document.getElementById('list').innerHTML = rows.map(m => {
+    const v = cur(m), b0 = base(m, season), ch = x => v[x] !== b0[x];
+    const bench = m.type === 'reroll' ? '<div class="stp muted small">Bench : voir le principal</div>' : stepper('🪑 Bench', benchOf(m), 'data-bp="' + E(m.pseudo) + '"', [-1, 1], false);
+    return '<div class="card cc" style="--c:' + G.classColor(m.classe) + ';padding:10px 12px"><div class="cx"><div class="nm"><b>' + E(m.key) + (m.type === 'reroll' ? ' 🔁' : '') + '</b><span class="muted small">' + E([m.classe, m.spe].filter(Boolean).join(' ')) + ' ' + (G.ROLE[m.role] ? G.ROLE[m.role].emoji : '') + '</span></div>' +
+      stepper('🎯 SR', v.points, 'data-k="' + E(m.key) + '" data-f="points"', [-10, -1, 1, 10], ch('points')) +
+      stepper('HR', v.hr, 'data-k="' + E(m.key) + '" data-f="hr"', [-1, 1], ch('hr')) + bench + '</div></div>';
+  }).join('') || '<div class="empty">Aucun résultat.</div>';
+  document.querySelectorAll('#list button[data-d]').forEach(b => b.onclick = () => click(b));
+  state();
+}
+
+function click(b) {
+  const d = Number(b.dataset.d);
+  if (b.dataset.bp !== undefined) return benchStep(b.dataset.bp, d);
+  const m = pub.members.find(x => x.key === b.dataset.k), f = b.dataset.f;
+  const k = m.key + '|' + season, v = Object.assign({}, cur(m));
+  v[f] = Math.max(0, (Number(v[f]) || 0) + d);
+  local[k] = v; paint();
+  clearTimeout(timers[k]); timers[k] = setTimeout(() => saveMember(m, season, v), 700);
+}
+async function saveMember(m, sid, v) {
+  inflight++; state();
+  try { await G.post('adjust', { key: m.key, season: sid, points: v.points, hr: v.hr, hors: v.hors, light: true }); pendingDiscord = true;
+    m = pub.members.find(x => x.key === m.key) || m; m.pts = m.pts || {}; m.pts[sid] = Object.assign({}, m.pts[sid] || {}, { points: v.points, hr: v.hr, hors: v.hors }); delete local[m.key + '|' + sid];
+    try { localStorage.removeItem('g:pub'); } catch (e) {} }
+  catch (e) { G.toast(G.errMsg(e), true); }
+  inflight--; paint();
+}
+function benchStep(pseudo, d) {
+  const m = pub.members.find(x => x.pseudo === pseudo);
+  benchLocal[pseudo] = benchOf(m) + d; benchDelta[pseudo] = (benchDelta[pseudo] || 0) + d; paint();
+  clearTimeout(benchTimers[pseudo]); benchTimers[pseudo] = setTimeout(() => saveBench(pseudo), 700);
+}
+async function saveBench(pseudo) {
+  const d = benchDelta[pseudo]; benchDelta[pseudo] = 0;
+  if (!d) return;
+  inflight++; state();
+  try { await G.post('benchAdjust', { season: pub.defaultSeason, pseudo, delta: d, light: true }); pendingDiscord = true;
+    pub.bench = pub.bench || {}; pub.bench[G.norm(pseudo)] = benchLocal[pseudo]; try { localStorage.removeItem('g:pub'); } catch (e) {} }
+  catch (e) { G.toast(G.errMsg(e), true); delete benchLocal[pseudo]; }
+  inflight--; paint();
+}
+async function syncDiscord() {
+  const b = document.getElementById('dsc'); b.disabled = true;
+  try {
+    const r = await G.post('discordSync', { season: season || (pub && pub.defaultSeason) });
+    pendingDiscord = !(r.discord === 'ok' || r.discord === 'off');
+    G.toast(r.discord === 'ok' ? 'Discord et Roster mis à jour' : 'Discord : ' + r.discord, r.discord !== 'ok' && r.discord !== 'off');
+  } catch (e) { G.toast(G.errMsg(e), true); }
+  b.disabled = false; state();
+}
+window.addEventListener('beforeunload', ev => { if (inflight || Object.keys(timers).some(k => local[k])) { ev.preventDefault(); ev.returnValue = ''; } });
+
+(async function () {
+  chips();
+  try {
+    await G.swr('pub', () => G.get('public'), d => {
+      pub = d;
+      if (!season || !(d.seasons || []).some(x => x.id === season)) season = d.defaultSeason;
+      seasonBar(); paint();
+    });
+  } catch (e) { document.getElementById('list').innerHTML = '<div class="banner">' + E(G.errMsg(e)) + '</div>'; }
+})();
+</script>
+</body>
+</html>
