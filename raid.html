@@ -547,7 +547,7 @@ function pkClick(ev) {
 
 
 /* ---------- répartition en groupes (équilibrée par rôle et par classe) ---------- */
-const GR = { fmt: 10, n: 1, keys: [], assign: {}, slots: {}, ty: null, ext: 0, bench: false, del: true, formats: [], busy: false };
+const GR = { fmt: 10, specs: [], compos: [], n: 1, keys: [], assign: {}, slots: {}, ty: null, ext: 0, bench: false, del: true, formats: [], busy: false };
 const GSL = { tank: '🛡️', soigneur: '<span style="color:#46c768;font-weight:900">✚</span>', cac: '⚔️', dist: '🏹' };
 const GORD = { tank: 0, soigneur: 1, cac: 2, dist: 3 };
 
@@ -555,39 +555,50 @@ async function openGroups() {
   try {
     if (S.dirty) await flushNow();
     const cp = await G.post('compoList');
-    GR.formats = cp.compos.map(c => c.format);
+    GR.compos = cp.compos; GR.formats = cp.compos.map(c => c.format);
     if (!GR.formats.length) { G.toast('Aucune typologie : ajoute-en une dans la page Soirées.', true); return; }
     const guess = (/\((\d+) joueurs\)/.exec(S.ev.instance || S.ev.name || '') || [])[1];
     GR.fmt = GR.formats.indexOf(Number(guess)) !== -1 ? Number(guess) : GR.formats[0];
     GR.keys = S.parts.filter(p => !p.externe && p.status !== 'noshow' && S.byKey[p.key]).map(p => p.key);
     GR.ext = S.parts.filter(p => p.externe).length;
-    GR.n = Math.max(1, Math.round(GR.keys.length / GR.fmt));
+    GR.specs = []; gSetN(Math.max(1, Math.round(GR.keys.length / GR.fmt)));
     S.sel = null; document.removeEventListener('keydown', onKey); evMode(false); bar.classList.add('hidden');
     await groupsRegen();
   } catch (e) { G.toast(G.errMsg(e), true); }
 }
 
+function gDefaultSpec() {
+  const c = GR.compos.find(x => x.format === GR.fmt) || { tanks: 2, heals: 3 };
+  return { size: GR.fmt, tanks: c.tanks, heals: c.heals };
+}
+function gSetN(n) {
+  n = Math.max(1, Math.min(12, n || 1));
+  while (GR.specs.length < n) GR.specs.push(Object.assign({}, GR.specs.length ? GR.specs[GR.specs.length - 1] : gDefaultSpec()));
+  GR.specs.length = n;
+}
 async function groupsRegen() {
   GR.busy = true; renderGroups();
   try {
-    const r = await G.post('groupsPlan', { keys: GR.keys, format: GR.fmt, groups: GR.n });
+    const r = await G.post('groupsPlan', { keys: GR.keys, specs: GR.specs });
     GR.assign = {}; r.groups.forEach((g, i) => g.forEach(k => { GR.assign[k] = i + 1; })); r.aside.forEach(k => { GR.assign[k] = 0; });
-    GR.slots = r.slots; GR.ty = r.typology;
+    GR.slots = r.slots; GR.ty = r.specs;
   } catch (e) { G.toast(G.errMsg(e), true); }
   GR.busy = false; renderGroups();
 }
 
 function gMembers(n) { return GR.keys.filter(k => GR.assign[k] === n).sort((a, b) => (GORD[GR.slots[a]] - GORD[GR.slots[b]]) || (S.byKey[a].classe || '').localeCompare(S.byKey[b].classe || '') || a.localeCompare(b)); }
-function gStat(list) {
-  const n = s => list.filter(k => GR.slots[k] === s).length, miss = [];
-  if (list.length !== GR.fmt) miss.push(list.length < GR.fmt ? (GR.fmt - list.length) + ' joueur(s) manquant(s)' : (list.length - GR.fmt) + ' en trop');
-  if (n('tank') < GR.ty.tanks) miss.push((GR.ty.tanks - n('tank')) + ' tank(s)');
-  if (n('soigneur') < GR.ty.heals) miss.push((GR.ty.heals - n('soigneur')) + ' soigneur(s)');
-  const cls = {}; list.forEach(k => { const c = S.byKey[k].classe || '?'; cls[c] = (cls[c] || 0) + 1; });
-  return { tanks: n('tank'), heals: n('soigneur'), dps: n('cac') + n('dist'), miss: miss, cls: cls };
+function gStat(list, n) {
+  const sp = (GR.ty && GR.ty[n - 1]) || { size: GR.fmt, tanks: 0, heals: 0 };
+  const c = s => list.filter(k => GR.slots[k] === s).length, miss = [];
+  if (list.length !== sp.size) miss.push(list.length < sp.size ? (sp.size - list.length) + ' joueur(s) manquant(s)' : (list.length - sp.size) + ' en trop');
+  const t = c('tank'), hl = c('soigneur');
+  if (t < sp.tanks) miss.push((sp.tanks - t) + ' tank(s)'); else if (t > sp.tanks) miss.push((t - sp.tanks) + ' tank(s) en trop');
+  if (hl < sp.heals) miss.push((sp.heals - hl) + ' soigneur(s)'); else if (hl > sp.heals) miss.push((hl - sp.heals) + ' soigneur(s) en trop');
+  const cls = {}; list.forEach(k => { const x = S.byKey[k].classe || '?'; cls[x] = (cls[x] || 0) + 1; });
+  return { tanks: t, heals: hl, dps: c('cac') + c('dist'), miss: miss, cls: cls };
 }
 function gRow(k, cur) {
-  const m = S.byKey[k], K = Math.max(GR.n, 1, ...Object.keys(GR.assign).map(x => GR.assign[x]));
+  const m = S.byKey[k], K = Math.max(GR.specs.length, 1, ...Object.keys(GR.assign).map(x => GR.assign[x]));
   let seg = '<div class="gseg" data-gk="' + E(k) + '">';
   for (let i = 1; i <= K; i++) seg += '<button class="gs' + (cur === i ? ' on' : '') + '" data-g="' + i + '">' + i + '</button>';
   seg += '<button class="gs res' + (cur === 0 ? ' on' : '') + '" data-g="0" title="Réserve">🪑</button></div>';
@@ -597,13 +608,20 @@ function renderGroups() {
   const used = [...new Set(GR.keys.map(k => GR.assign[k]).filter(x => x > 0))].sort((a, b) => a - b);
   let html = '<style>.gseg{display:flex;gap:4px}.gseg .gs{min-width:38px;height:36px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:inherit;font-weight:700;cursor:pointer;font-size:15px}.gseg .gs.on{border-color:var(--gold);color:var(--gold);background:rgba(120,175,255,.16)}.gseg .gs.res.on{border-color:#8a93a6;color:#cdd3df;background:rgba(138,147,166,.18)}</style>' +
     '<div class="pagehead"><div><h1>🧩 Groupes · ' + E(S.ev.name) + '</h1><p class="muted small">' + GR.keys.length + ' joueurs' + (GR.ext ? ' (+ ' + GR.ext + ' externe' + (GR.ext > 1 ? 's' : '') + ' non répartis)' : '') + '. Rien n\'est posté sur Discord.</p></div><button class="btn small" id="g-back">← Retour au raid</button></div>' +
-    '<div class="card"><div class="row" style="flex-wrap:wrap;align-items:center"><label class="small">Raid de <select id="g-fmt" style="width:auto">' + GR.formats.map(f => '<option' + (f === GR.fmt ? ' selected' : '') + '>' + f + '</option>').join('') + '</select></label>' +
-    '<label class="small">Nombre de groupes <input type="number" id="g-n" min="1" max="12" value="' + GR.n + '" style="width:72px"></label><span class="grow"></span>' +
-    '<button class="btn on" id="g-gen"' + (GR.busy ? ' disabled' : '') + '>⚙️ ' + (GR.busy ? 'Calcul…' : 'Régénérer') + '</button></div>' +
-    (GR.ty ? '<p class="muted small" style="margin:8px 0 0">Typologie : ' + GR.ty.tanks + ' tank, ' + GR.ty.heals + ' soigneurs, ' + GR.ty.dps + ' DPS par groupe. Les classes sont réparties entre les groupes. Boutons <b>1 · 2 · 3 · 🪑</b> = changer un joueur de groupe (🪑 = réserve).</p>' : '') + '</div>';
+    '<div class="card"><b>⚙️ Typologie de chaque groupe</b>' +
+    '<div class="row" style="flex-wrap:wrap;align-items:center;margin-top:8px"><label class="small">Nombre de groupes <input type="number" id="g-n" min="1" max="12" value="' + GR.specs.length + '" style="width:64px"></label>' +
+    '<label class="small muted">Modèle <select id="g-fmt" style="width:auto">' + GR.formats.map(f => '<option' + (f === GR.fmt ? ' selected' : '') + ' value="' + f + '">Raid de ' + f + '</option>').join('') + '</select></label>' +
+    '<button class="btn small" id="g-reset" title="Remet tous les groupes sur la typologie du modèle">↺ Appliquer le modèle à tous</button></div>' +
+    GR.specs.map((s, i) => '<div class="row g-sp" data-i="' + i + '" style="flex-wrap:wrap;align-items:center;margin-top:8px"><b style="min-width:70px">Groupe ' + (i + 1) + '</b>' +
+      '<label class="small muted">Joueurs <input type="number" class="g-s" min="1" max="40" value="' + s.size + '" style="width:58px"></label>' +
+      '<label class="small muted">🛡️ Tanks <input type="number" class="g-t" min="0" value="' + s.tanks + '" style="width:56px"></label>' +
+      '<label class="small muted">✚ Soigneurs <input type="number" class="g-h" min="0" value="' + s.heals + '" style="width:56px"></label>' +
+      '<span class="small g-d"></span></div>').join('') +
+    '<div class="row" style="margin-top:10px"><span class="grow muted small">Tu fixes le nombre de tanks et de soigneurs de chaque groupe ; le reste est du DPS, avec les classes réparties. Boutons <b>1 · 2 · 3 · 🪑</b> sur chaque joueur = changer de groupe.</span>' +
+    '<button class="btn on" id="g-gen"' + (GR.busy ? ' disabled' : '') + '>⚙️ ' + (GR.busy ? 'Calcul…' : 'Régénérer') + '</button></div></div>';
   if (GR.ty && !GR.busy) {
     used.forEach(n => {
-      const list = gMembers(n), st = gStat(list);
+      const list = gMembers(n), st = gStat(list, n);
       html += '<div class="card" style="margin-top:12px"><div class="row"><b class="grow">Groupe ' + n + '</b>' + (st.miss.length ? '<span class="tag" style="color:#ffb4a8">⚠️ ' + E(st.miss.join(' · ')) + '</span>' : '<span class="tag">✅ complet</span>') + '</div>' +
         '<div class="muted small">' + st.tanks + ' tank · ' + st.heals + ' soigneur · ' + st.dps + ' DPS · ' + Object.keys(st.cls).sort().map(c => E(c) + ' ' + st.cls[c]).join(' · ') + '</div>' + list.map(k => gRow(k, n)).join('') + '</div>';
     });
@@ -615,8 +633,13 @@ function renderGroups() {
   }
   app.innerHTML = html;
   document.getElementById('g-back').onclick = () => { GR.keys = []; openEvent(S.ev.id); };
-  const gen = document.getElementById('g-gen'); if (gen) gen.onclick = () => { GR.fmt = Number(document.getElementById('g-fmt').value); GR.n = Math.max(1, Math.min(12, Number(document.getElementById('g-n').value) || 1)); groupsRegen(); };
-  document.querySelectorAll('[data-gk] [data-g]').forEach(b => b.onclick = () => { GR.assign[b.parentNode.dataset.gk] = Number(b.dataset.g); const y = window.scrollY; renderGroups(); window.scrollTo(0, y); });
+  const readSpecs = () => document.querySelectorAll('.g-sp').forEach(r => { const s = GR.specs[Number(r.dataset.i)]; s.size = Math.max(1, Number(r.querySelector('.g-s').value) || 1); s.tanks = Math.max(0, Number(r.querySelector('.g-t').value) || 0); s.heals = Math.max(0, Number(r.querySelector('.g-h').value) || 0); });
+  const dps = () => document.querySelectorAll('.g-sp').forEach(r => { const d = (Number(r.querySelector('.g-s').value) || 0) - (Number(r.querySelector('.g-t').value) || 0) - (Number(r.querySelector('.g-h').value) || 0), el = r.querySelector('.g-d'); el.textContent = '= ' + d + ' DPS'; el.style.color = d < 0 ? '#ff8a8a' : ''; });
+  document.querySelectorAll('.g-sp input').forEach(i => { i.oninput = dps; }); dps();
+  document.getElementById('g-n').onchange = () => { readSpecs(); gSetN(Number(document.getElementById('g-n').value)); renderGroups(); };
+  document.getElementById('g-fmt').onchange = () => { GR.fmt = Number(document.getElementById('g-fmt').value); };
+  document.getElementById('g-reset').onclick = () => { GR.fmt = Number(document.getElementById('g-fmt').value); const n = GR.specs.length; GR.specs = []; gSetN(n); renderGroups(); };
+  document.getElementById('g-gen').onclick = () => { readSpecs(); if (GR.specs.some(s => s.tanks + s.heals > s.size)) { G.toast('Un groupe a plus de tanks et de soigneurs que de places.', true); return; } groupsRegen(); };
   const bn = document.getElementById('g-bench'); if (bn) bn.onchange = () => { GR.bench = bn.checked; };
   const dl = document.getElementById('g-del'); if (dl) dl.onchange = () => { GR.del = dl.checked; };
   const ok = document.getElementById('g-ok'); if (ok) ok.onclick = createGroups;
